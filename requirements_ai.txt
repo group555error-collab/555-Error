@@ -1,0 +1,11 @@
+# RSU Link — AI Backend requirements
+# Install with:  pip install -r requirements_ai.txt
+
+fastapi==0.115.0
+uvicorn[standard]==0.30.0
+google-generativeai==0.8.6
+pydantic==2.9.0
+python-multipart==0.0.12
+pypdf==4.3.1
+python-docx==1.1.2
+Pillow>=11.0.0

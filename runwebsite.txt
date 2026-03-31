@@ -1,0 +1,2 @@
+cd C:\Users\poude\Desktop\rsu-link
+python -m http.server 8080

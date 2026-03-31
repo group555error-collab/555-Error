@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<title>RSU Link — Sign In</title>
+<link rel="stylesheet" href="shared.css"/>
+
+<!-- Face-API (on-device, no uploads) -->
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+<script src="firebase-config.js"></script>
+<script src="auth.js"></script>
+<script src="shared.js"></script>
+
+<style>
+.login-bg {
+  position:fixed; inset:0; z-index:-1; overflow:hidden;
+  background:radial-gradient(ellipse at 70% 5%, rgba(110,64,201,0.25) 0%, transparent 60%), var(--surface);
+}
+.blob { position:absolute; border-radius:50%; filter:blur(80px); opacity:0.18; }
+.blob-1 { width:340px; height:340px; background:#6e40c9; top:-80px; left:-80px; }
+.blob-2 { width:240px; height:240px; background:#d1bcff; bottom:6%; right:-50px; }
+
+.login-wrapper {
+  display:flex; flex-direction:column; align-items:center;
+  justify-content:center; min-height:100dvh; padding:28px 20px 40px;
+}
+.login-card {
+  width:100%; max-width:380px;
+  background:var(--surface-high); border-radius:var(--radius-lg);
+  border:1px solid rgba(255,255,255,0.06); padding:26px 22px 28px;
+}
+
+/* Status banner */
+.status-banner {
+  display:flex; align-items:center; gap:10px;
+  padding:10px 14px; border-radius:10px; font-size:12px;
+  margin-bottom:18px; border:1px solid; transition:all 0.3s;
+}
+.status-banner.loading { background:rgba(251,191,36,.10); border-color:rgba(251,191,36,.3);  color:#fbbf24; }
+.status-banner.ready   { background:rgba(74,222,128,.10);  border-color:rgba(74,222,128,.3);  color:#4ade80; }
+.status-banner.error   { background:rgba(248,113,113,.10); border-color:rgba(248,113,113,.3); color:#f87171; }
+.status-banner.success { background:rgba(74,222,128,.15);  border-color:rgba(74,222,128,.5);  color:#4ade80; }
+
+.spin {
+  width:14px; height:14px; border-radius:50%; flex-shrink:0;
+  border:2px solid rgba(251,191,36,.3); border-top-color:#fbbf24;
+  animation:spin .8s linear infinite;
+}
+@keyframes spin { to{transform:rotate(360deg)} }
+
+/* Camera area */
+.cam-wrap {
+  position:relative; border-radius:var(--radius-lg); overflow:hidden;
+  background:#000; aspect-ratio:4/3;
+  display:flex; align-items:center; justify-content:center;
+  margin-bottom:16px;
+}
+#login-video {
+  width:100%; height:100%; object-fit:cover;
+  transform:scaleX(-1); display:none;
+}
+.cam-placeholder {
+  display:flex; flex-direction:column; align-items:center;
+  gap:10px; color:rgba(255,255,255,0.3);
+}
+/* Face oval overlay */
+#cam-oval {
+  position:absolute; inset:0; width:100%; height:100%;
+  pointer-events:none; display:none;
+}
+/* Confidence ring */
+.conf-ring-wrap {
+  position:absolute; inset:0; display:flex;
+  align-items:center; justify-content:center; pointer-events:none; display:none;
+}
+#conf-svg { width:76%; max-width:220px; }
+
+/* Bottom status chip on camera */
+.cam-chip {
+  position:absolute; bottom:12px; left:50%; transform:translateX(-50%);
+  background:rgba(0,0,0,.75); backdrop-filter:blur(8px);
+  padding:5px 18px; border-radius:99px;
+  font-size:12px; color:#fff; white-space:nowrap;
+  display:none;
+}
+
+/* Result overlay */
+.result-overlay {
+  position:absolute; inset:0; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:8px;
+  background:rgba(10,9,16,.82); backdrop-filter:blur(4px); display:none;
+}
+.result-overlay.show { display:flex; animation:pop .3s ease; }
+@keyframes pop { from{transform:scale(.94);opacity:0} to{transform:scale(1);opacity:1} }
+</style>
+</head>
+<body>
+<div class="login-bg">
+  <div class="blob blob-1"></div>
+  <div class="blob blob-2"></div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<main class="login-wrapper page-wrapper no-nav">
+
+  <!-- Logo + heading -->
+  <div style="text-align:center;margin-bottom:28px;" class="fade-up">
+    <div style="width:56px;height:56px;background:var(--primary);border-radius:16px;
+                display:flex;align-items:center;justify-content:center;margin:0 auto 12px;
+                box-shadow:0 12px 36px rgba(110,64,201,.45);">
+      <span class="material-symbols-outlined icon-fill" style="font-size:28px;color:#fff;">face_unlock</span>
+    </div>
+    <h1 class="font-head" style="font-size:1.8rem;font-weight:800;">Welcome back</h1>
+    <p class="text-muted text-sm" style="margin-top:4px;">Look at the camera to sign in</p>
+  </div>
+
+  <div class="login-card fade-up delay-1">
+
+    <!-- Status banner -->
+    <div class="status-banner loading" id="status-banner">
+      <div class="spin" id="status-spin"></div>
+      <span id="status-text">Loading face AI… (~5 sec first time)</span>
+    </div>
+
+    <!-- Camera -->
+    <div class="cam-wrap" id="cam-wrap">
+      <!-- Video feed -->
+      <video id="login-video" autoplay muted playsinline></video>
+
+      <!-- Placeholder (before camera opens) -->
+      <div class="cam-placeholder" id="cam-ph">
+        <span class="material-symbols-outlined" style="font-size:56px;">face</span>
+        <p style="font-size:13px;">Camera will start automatically</p>
+      </div>
+
+      <!-- SVG oval guide -->
+      <svg id="cam-oval" viewBox="0 0 320 240" xmlns="http://www.w3.org/2000/svg">
+        <ellipse cx="160" cy="120" rx="100" ry="110"
+          fill="none" stroke="rgba(110,64,201,.9)" stroke-width="2.5" stroke-dasharray="10 6"/>
+      </svg>
+
+      <!-- Confidence progress ring -->
+      <div class="conf-ring-wrap" id="conf-ring-wrap">
+        <svg id="conf-svg" viewBox="0 0 220 220" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="110" cy="110" r="96" stroke="rgba(255,255,255,.12)" stroke-width="6"/>
+          <circle id="conf-arc" cx="110" cy="110" r="96"
+            stroke="#6e40c9" stroke-width="6" stroke-linecap="round"
+            stroke-dasharray="603" stroke-dashoffset="603"
+            transform="rotate(-90 110 110)"
+            style="transition:stroke-dashoffset .15s linear, stroke .2s;"/>
+        </svg>
+      </div>
+
+      <!-- Live status chip -->
+      <div class="cam-chip" id="cam-chip"></div>
+
+      <!-- Result overlay -->
+      <div class="result-overlay" id="result-overlay">
+        <span style="font-size:48px;" id="res-icon">✅</span>
+        <p style="font-size:16px;font-weight:700;color:#4ade80;" id="res-label">Recognised!</p>
+        <p style="font-size:13px;color:rgba(255,255,255,.6);" id="res-sub"></p>
+      </div>
+    </div>
+
+    <!-- Manual trigger (shows when models ready) -->
+    <button class="btn-primary w-full" id="scan-btn" style="padding:14px;display:none;" onclick="triggerScan()">
+      <span class="material-symbols-outlined" style="font-size:17px;">face_unlock</span>
+      Scan Face to Sign In
+    </button>
+
+    <!-- Error retry -->
+    <button class="btn-outline w-full" id="retry-btn" style="padding:13px;display:none;margin-top:10px;" onclick="resetScan()">
+      <span class="material-symbols-outlined" style="font-size:16px;">refresh</span>
+      Try Again
+    </button>
+
+    <p class="text-xs text-muted" style="text-align:center;margin-top:14px;">
+      Face scan runs entirely on your device — nothing is uploaded.
+    </p>
+  </div>
+
+  <p class="text-muted text-xs" style="text-align:center;margin-top:22px;">
+    New to RSU Link?
+    <a href="signup.html" style="color:var(--primary-light);font-weight:600;">Create Account</a>
+  </p>
+
+</main>
+
+<script>
+// ═══════════════════════════════════════════════════
+//  CONFIG
+// ═══════════════════════════════════════════════════
+const MODEL_URL  = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
+const STABLE_MS  = 1500;    // ms of stable detection before auto-capture
+const ARC_LEN    = 603;     // 2π × 96
+
+let modelsReady  = false;
+let camStream    = null;
+let scanning     = false;
+let stableStart  = null;
+let animFrame    = null;
+let autoFired    = false;
+
+// ── DOM refs ──────────────────────────────────────
+const vid         = document.getElementById('login-video');
+const oval        = document.getElementById('cam-oval');
+const chip        = document.getElementById('cam-chip');
+const confWrap    = document.getElementById('conf-ring-wrap');
+const confArc     = document.getElementById('conf-arc');
+const scanBtn     = document.getElementById('scan-btn');
+const retryBtn    = document.getElementById('retry-btn');
+const banner      = document.getElementById('status-banner');
+const statusText  = document.getElementById('status-text');
+const statusSpin  = document.getElementById('status-spin');
+const resOverlay  = document.getElementById('result-overlay');
+const resIcon     = document.getElementById('res-icon');
+const resLabel    = document.getElementById('res-label');
+const resSub      = document.getElementById('res-sub');
+const camPh       = document.getElementById('cam-ph');
+
+// ── Already logged in? ─────────────────────────────
+if (Auth.get() && Auth.getToken()) {
+  window.location.replace('home.html');
+}
+
+// ═══════════════════════════════════════════════════
+//  MODEL LOADING
+// ═══════════════════════════════════════════════════
+async function loadModels() {
+  try {
+    statusText.textContent = 'Model 1/3 — face detector…';
+    await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
+    statusText.textContent = 'Model 2/3 — landmarks…';
+    await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+    statusText.textContent = 'Model 3/3 — recognition…';
+    await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+
+    modelsReady = true;
+    setBanner('ready', '✓ Face AI ready — opening camera…');
+    await openCamera();
+  } catch (e) {
+    setBanner('error', '⚠ Models failed to load — check internet and reload');
+    console.error(e);
+  }
+}
+
+function setBanner(type, msg) {
+  banner.className    = 'status-banner ' + type;
+  statusText.textContent = msg;
+  statusSpin.style.display = (type === 'loading') ? '' : 'none';
+}
+
+// ═══════════════════════════════════════════════════
+//  CAMERA
+// ═══════════════════════════════════════════════════
+async function openCamera() {
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: 640, height: 480 }
+    });
+    vid.srcObject = camStream;
+    vid.style.display = 'block';
+    camPh.style.display = 'none';
+    oval.style.display  = 'block';
+    chip.style.display  = 'block';
+    confWrap.style.display = 'flex';
+    scanBtn.style.display  = 'block';
+    chip.textContent = 'Position your face in the oval';
+    setBanner('ready', '✓ Camera ready — look at the camera');
+    startLivenessLoop();
+  } catch (e) {
+    setBanner('error', '⚠ Camera denied — tap "Scan Face" and allow camera');
+    scanBtn.style.display = 'block';
+    scanBtn.innerHTML = '<span class="material-symbols-outlined" style="font-size:17px;">videocam</span> Open Camera';
+    scanBtn.onclick = async () => { scanBtn.style.display='none'; await openCamera(); };
+  }
+}
+
+// ═══════════════════════════════════════════════════
+//  LIVENESS LOOP — auto-capture when stable face detected
+// ═══════════════════════════════════════════════════
+function startLivenessLoop() {
+  const canvas = document.createElement('canvas');
+  const ctx    = canvas.getContext('2d');
+
+  async function tick() {
+    if (!camStream || !camStream.active || scanning) {
+      animFrame = requestAnimationFrame(tick);
+      return;
+    }
+    if (vid.readyState < 2) {
+      animFrame = requestAnimationFrame(tick);
+      return;
+    }
+    canvas.width  = vid.videoWidth  || 320;
+    canvas.height = vid.videoHeight || 240;
+    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+
+    // Quick brightness check
+    const d = ctx.getImageData(canvas.width * .2, canvas.height * .05, canvas.width * .6, canvas.height * .9);
+    let b = 0;
+    for (let i = 0; i < d.data.length; i += 4)
+      b += (d.data[i] + d.data[i+1] + d.data[i+2]) / 3;
+    b /= (d.data.length / 4);
+
+    if (b < 25 || b > 235) {
+      chip.textContent = b < 25 ? '🌑 Too dark — find better lighting' : '☀ Too bright — reduce backlight';
+      chip.style.color = '#fbbf24';
+      stableStart = null;
+      setArc(0);
+      animFrame = requestAnimationFrame(tick);
+      return;
+    }
+
+    // Face detection (low confidence to catch partial views)
+    const det = await faceapi
+      .detectSingleFace(canvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.35 }))
+      .withFaceLandmarks();
+
+    if (!det) {
+      chip.textContent = 'Center your face in the oval';
+      chip.style.color = '#fff';
+      stableStart = null;
+      setArc(0);
+    } else {
+      chip.style.color = '#4ade80';
+      if (!stableStart) stableStart = Date.now();
+      const elapsed  = Date.now() - stableStart;
+      const progress = Math.min(1, elapsed / STABLE_MS);
+      setArc(progress);
+
+      if (progress < 0.5)       chip.textContent = '✓ Face detected — hold still…';
+      else if (progress < 0.85) chip.textContent = '⏳ Scanning…';
+      else                      chip.textContent = '🔍 Identifying…';
+
+      // Auto-fire when stable long enough
+      if (progress >= 1 && !autoFired) {
+        autoFired = true;
+        await doLogin(canvas);
+      }
+    }
+
+    animFrame = requestAnimationFrame(tick);
+  }
+
+  animFrame = requestAnimationFrame(tick);
+}
+
+function setArc(progress) {
+  const offset = ARC_LEN * (1 - progress);
+  confArc.style.strokeDashoffset = offset;
+  confArc.style.stroke = progress < 0.5  ? '#6e40c9'
+                        : progress < 0.85 ? '#a56bff'
+                        : '#4ade80';
+}
+
+// ═══════════════════════════════════════════════════
+//  MANUAL TRIGGER
+// ═══════════════════════════════════════════════════
+window.triggerScan = async function () {
+  if (!modelsReady || scanning) return;
+  if (!camStream || !camStream.active) { await openCamera(); return; }
+  const canvas = document.createElement('canvas');
+  const ctx    = canvas.getContext('2d');
+  canvas.width  = vid.videoWidth  || 320;
+  canvas.height = vid.videoHeight || 240;
+  ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+  await doLogin(canvas);
+};
+
+// ═══════════════════════════════════════════════════
+//  FACE LOGIN
+// ═══════════════════════════════════════════════════
+async function doLogin(imageSource) {
+  scanning = true;
+  scanBtn.disabled = true;
+  setBanner('loading', 'Extracting face…');
+
+  try {
+    const det = await faceapi
+      .detectSingleFace(imageSource, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.2 }))
+      .withFaceLandmarks()
+      .withFaceDescriptor();
+
+    if (!det) {
+      throw new Error('No face detected — look directly at the camera');
+    }
+
+    setBanner('loading', 'Matching identity…');
+    const result = await window.RSUAuth.loginWithFace(det.descriptor);
+
+    // SUCCESS
+    stopCamera();
+    setArc(1);
+    showResult(true, result.user.name, result.confidence);
+    setBanner('success', `✓ Welcome back, ${result.user.name}!`);
+
+    const user = { ...result.user, verified: true };
+    Auth.save(user, result.token);
+
+    setTimeout(() => {
+      window.location.href = user.role === 'admin'
+        ? 'pages/admin-dashboard.html'
+        : 'home.html';
+    }, 1400);
+
+  } catch (err) {
+    scanning  = false;
+    autoFired = false;
+    stableStart = null;
+    setArc(0);
+
+    const msg = err.message || 'Face not recognised';
+    setBanner('error', '✕ ' + msg);
+    showResult(false, msg, err.confidence || 0);
+    scanBtn.disabled  = false;
+    retryBtn.style.display = 'block';
+    scanBtn.style.display  = 'none';
+    console.warn('Login failed:', err);
+  }
+}
+
+function showResult(ok, nameOrMsg, confidence) {
+  resOverlay.classList.add('show');
+  resIcon.textContent  = ok ? '✅' : '❌';
+  resLabel.textContent = ok ? `Welcome, ${nameOrMsg}!` : 'Not Recognised';
+  resLabel.style.color = ok ? '#4ade80' : '#f87171';
+  resSub.textContent   = ok
+    ? `${confidence}% match — redirecting…`
+    : nameOrMsg.length < 60 ? nameOrMsg : 'Try again with better lighting';
+}
+
+// ═══════════════════════════════════════════════════
+//  RESET
+// ═══════════════════════════════════════════════════
+window.resetScan = function () {
+  resOverlay.classList.remove('show');
+  retryBtn.style.display = 'none';
+  scanBtn.style.display  = 'block';
+  scanning    = false;
+  autoFired   = false;
+  stableStart = null;
+  setArc(0);
+  setBanner('ready', '✓ Ready — look at the camera');
+  chip.textContent = 'Position your face in the oval';
+  chip.style.color = '#fff';
+};
+
+function stopCamera() {
+  cancelAnimationFrame(animFrame);
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  oval.style.display = 'none';
+  chip.style.display = 'none';
+}
+
+// ── Boot ───────────────────────────────────────────
+loadModels();
+</script>
+</body>
+</html>

@@ -1,0 +1,667 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<title>RSU Link — Create Account</title>
+<link rel="stylesheet" href="shared.css"/>
+
+<!-- Face-API (on-device, no uploads) -->
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+<script src="firebase-config.js"></script>
+<script src="auth.js"></script>
+<script src="shared.js"></script>
+
+<style>
+.login-bg {
+  position:fixed; inset:0; z-index:-1; overflow:hidden;
+  background:radial-gradient(ellipse at 80% 10%, rgba(110,64,201,0.22) 0%, transparent 60%), var(--surface);
+}
+.blob { position:absolute; border-radius:50%; filter:blur(80px); opacity:0.2; }
+.blob-1 { width:300px; height:300px; background:#6e40c9; top:-60px; left:-60px; }
+.blob-2 { width:220px; height:220px; background:#d1bcff; bottom:8%; right:-40px; }
+.signup-wrapper {
+  display:flex; flex-direction:column; align-items:center;
+  min-height:100dvh; padding:32px 24px 48px;
+}
+.signup-card {
+  background:var(--surface-high); border-radius:var(--radius-lg);
+  padding:28px 24px; width:100%; max-width:420px;
+  border:1px solid rgba(255,255,255,0.05);
+}
+.step-indicator { display:flex; gap:6px; justify-content:center; margin-bottom:24px; }
+.step-dot { width:8px; height:8px; border-radius:50%; background:var(--outline); transition:all 0.3s; }
+.step-dot.active { background:var(--primary); width:24px; border-radius:4px; }
+.step-dot.done   { background:var(--success); }
+
+.banner {
+  display:flex; align-items:center; gap:10px;
+  padding:11px 14px; border-radius:10px; font-size:12px;
+  margin-bottom:16px; border:1px solid; transition:all 0.3s;
+}
+.banner.loading { background:rgba(251,191,36,0.1); border-color:rgba(251,191,36,0.3); color:#fbbf24; }
+.banner.ready   { background:rgba(74,222,128,0.1);  border-color:rgba(74,222,128,0.3);  color:#4ade80; }
+.banner.err     { background:rgba(248,113,113,0.1); border-color:rgba(248,113,113,0.3); color:#f87171; }
+.spin {
+  width:14px; height:14px; border-radius:50%; flex-shrink:0;
+  border:2px solid rgba(251,191,36,0.25); border-top-color:#fbbf24;
+  animation:spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform:rotate(360deg); } }
+
+.upload-box {
+  border:2px dashed var(--outline); border-radius:var(--radius-md);
+  padding:14px; text-align:center; cursor:pointer;
+  transition:all 0.2s; margin-bottom:14px; position:relative; overflow:hidden;
+}
+.upload-box:hover  { border-color:var(--primary); }
+.upload-box.loaded { border-color:var(--success); background:rgba(74,222,128,0.04); }
+.upload-box input  { position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%; }
+
+.face-crop-row {
+  display:flex; gap:12px; align-items:center; justify-content:center;
+  padding:12px; background:var(--surface-mid); border-radius:var(--radius-md);
+  margin-bottom:14px;
+}
+.face-crop-wrap { display:flex; flex-direction:column; align-items:center; gap:6px; }
+.face-crop {
+  width:72px; height:72px; border-radius:50%; object-fit:cover;
+  border:2px solid var(--outline); background:var(--surface-high);
+}
+.face-crop.ok  { border-color:#4ade80; }
+.face-crop.bad { border-color:#f87171; }
+.face-crop-label { font-size:10px; color:var(--on-surface-muted); font-weight:600; letter-spacing:0.04em; }
+.vs-circle {
+  width:32px; height:32px; border-radius:50%;
+  background:var(--surface-high); border:1px solid var(--outline);
+  display:flex; align-items:center; justify-content:center;
+  font-size:10px; font-weight:700; color:var(--on-surface-muted);
+}
+
+.result-card {
+  display:none; border-radius:var(--radius-md); padding:16px;
+  border:2px solid; margin-top:14px; text-align:center;
+  animation:pop 0.3s ease;
+}
+.result-card.show    { display:block; }
+.result-card.matched { background:rgba(74,222,128,0.07);  border-color:rgba(74,222,128,0.4); }
+.result-card.failed  { background:rgba(248,113,113,0.07); border-color:rgba(248,113,113,0.4); }
+@keyframes pop { from{transform:scale(0.93);opacity:0} to{transform:scale(1);opacity:1} }
+
+.conf-track { height:8px; border-radius:4px; background:var(--outline); margin:10px 0 3px; overflow:hidden; }
+.conf-fill  { height:100%; border-radius:4px; transition:width 0.7s ease; }
+</style>
+</head>
+<body>
+<div class="login-bg">
+  <div class="blob blob-1"></div>
+  <div class="blob blob-2"></div>
+</div>
+<div id="toast" class="toast"></div>
+
+<main class="signup-wrapper page-wrapper no-nav">
+  <div style="text-align:center;margin-bottom:28px;" class="fade-up">
+    <div style="width:56px;height:56px;background:var(--primary);border-radius:16px;
+                display:flex;align-items:center;justify-content:center;margin:0 auto 12px;
+                box-shadow:0 12px 36px rgba(110,64,201,0.4);">
+      <span class="material-symbols-outlined icon-fill" style="font-size:28px;color:#fff;">school</span>
+    </div>
+    <h1 class="font-head" style="font-size:1.8rem;font-weight:800;">Create Account</h1>
+    <p class="text-muted text-sm" style="margin-top:4px;">Join RSU Link — your campus network</p>
+  </div>
+
+  <div class="signup-card fade-up delay-1">
+    <div class="step-indicator">
+      <div class="step-dot active" id="dot-1"></div>
+      <div class="step-dot"        id="dot-2"></div>
+    </div>
+
+    <!-- ════════════ STEP 1 — DETAILS ════════════ -->
+    <div id="step-1">
+      <h2 class="font-head" style="font-size:1.1rem;font-weight:700;margin-bottom:4px;">Your Details</h2>
+      <p class="text-muted text-sm" style="margin-bottom:20px;">Use your official RSU email address</p>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="input-group">
+          <label class="input-label">Full Name <span style="color:var(--error);">*</span></label>
+          <input class="input-field" type="text" id="su-name" placeholder="e.g. Sarah Kim"/>
+        </div>
+        <div class="input-group">
+          <label class="input-label">University Email <span style="color:var(--error);">*</span></label>
+          <input class="input-field" type="email" id="su-email" placeholder="you@rsu.ac.th"/>
+          <p class="text-xs text-muted" style="margin-top:4px;">Only @rsu.ac.th or @rsu.admin emails accepted</p>
+        </div>
+        <div class="input-group">
+          <label class="input-label">Faculty / Department</label>
+          <input class="input-field" type="text" id="su-faculty" placeholder="e.g. Computer Science"/>
+        </div>
+        <div class="input-group">
+          <label class="input-label">Year of Study</label>
+          <select class="input-field" id="su-year" style="cursor:pointer;">
+            <option value="">Select year…</option>
+            <option value="1">Year 1</option>
+            <option value="2">Year 2</option>
+            <option value="3">Year 3</option>
+            <option value="4">Year 4</option>
+            <option value="5">Year 5+</option>
+          </select>
+        </div>
+      </div>
+      <button class="btn-primary w-full" style="margin-top:20px;padding:14px;" onclick="goStep2()">
+        Continue <span class="material-symbols-outlined" style="font-size:16px;">arrow_forward</span>
+      </button>
+    </div>
+
+    <!-- ════════════ STEP 2 — FACE VERIFY ════════════ -->
+    <div id="step-2" style="display:none;">
+      <button class="btn-ghost" style="margin-bottom:12px;padding:6px 0;" onclick="goStep(1)">
+        <span class="material-symbols-outlined" style="font-size:16px;">arrow_back</span> Back
+      </button>
+      <h2 class="font-head" style="font-size:1.1rem;font-weight:700;margin-bottom:4px;">Face Verification</h2>
+      <p class="text-muted text-sm" style="margin-bottom:14px;">We compare your selfie to your student ID to confirm your identity</p>
+
+      <!-- AI model status -->
+      <div class="banner loading" id="ai-banner">
+        <div class="spin" id="ai-spin"></div>
+        <span id="ai-text">Loading face AI models… (~5 sec first time)</span>
+      </div>
+
+      <!-- A: Upload ID -->
+      <p style="font-size:11px;font-weight:700;letter-spacing:0.05em;color:var(--on-surface-muted);margin-bottom:8px;">
+        A — UPLOAD YOUR STUDENT ID PHOTO
+      </p>
+      <div class="upload-box" id="id-box">
+        <input type="file" id="id-input" accept="image/*" onchange="onIDUpload(this)"/>
+        <div id="id-placeholder">
+          <span class="material-symbols-outlined text-muted" style="font-size:32px;">badge</span>
+          <p class="text-muted text-sm" style="margin-top:6px;">Tap to upload student ID</p>
+          <p style="font-size:11px;color:var(--on-surface-muted);margin-top:3px;">Your face will be detected automatically</p>
+        </div>
+        <div id="id-done" style="display:none;">
+          <div style="display:flex;align-items:center;gap:10px;justify-content:center;">
+            <img id="id-full-thumb" style="width:80px;height:50px;object-fit:cover;border-radius:6px;border:1px solid var(--outline);"/>
+            <div style="text-align:left;">
+              <p style="font-size:13px;font-weight:600;" id="id-done-title">✓ ID uploaded</p>
+              <p class="text-xs text-muted" id="id-status-text">Scanning for face…</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- B: Selfie camera -->
+      <p style="font-size:11px;font-weight:700;letter-spacing:0.05em;color:var(--on-surface-muted);margin-bottom:8px;">
+        B — TAKE YOUR SELFIE
+      </p>
+      <div style="position:relative;border-radius:var(--radius-md);overflow:hidden;background:#000;
+                  height:220px;display:flex;align-items:center;justify-content:center;margin-bottom:12px;">
+        <video id="face-video" autoplay muted playsinline
+               style="width:100%;height:100%;object-fit:cover;display:none;transform:scaleX(-1);"></video>
+        <div id="cam-ph" style="text-align:center;color:rgba(255,255,255,0.4);">
+          <span class="material-symbols-outlined" style="font-size:52px;">face</span>
+          <p style="font-size:13px;margin-top:8px;">Upload your ID first, then start camera</p>
+        </div>
+        <svg id="cam-oval" style="position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;">
+          <ellipse cx="50%" cy="50%" rx="34%" ry="44%"
+                   fill="none" stroke="rgba(110,64,201,0.9)" stroke-width="2.5" stroke-dasharray="8 5"/>
+        </svg>
+        <div id="cam-status"
+             style="position:absolute;bottom:10px;left:50%;transform:translateX(-50%);
+                    background:rgba(0,0,0,0.75);padding:5px 16px;border-radius:99px;
+                    font-size:12px;color:white;display:none;"></div>
+      </div>
+
+      <div id="selfie-done" style="display:none;text-align:center;margin-bottom:12px;">
+        <img id="selfie-full-thumb"
+             style="width:72px;height:72px;border-radius:50%;object-fit:cover;
+                    border:3px solid var(--primary);display:inline-block;"/>
+        <p class="text-xs" style="color:var(--success);margin-top:6px;">✓ Selfie captured</p>
+      </div>
+      <canvas id="face-canvas" style="display:none;"></canvas>
+
+      <div style="display:flex;gap:10px;margin-bottom:14px;">
+        <button id="cam-start" class="btn-outline flex-1" style="padding:12px;" onclick="startCam()">
+          <span class="material-symbols-outlined" style="font-size:16px;">videocam</span> Start Camera
+        </button>
+        <button id="cam-snap"  class="btn-primary flex-1" style="padding:12px;display:none;" onclick="snapSelfie()">
+          <span class="material-symbols-outlined" style="font-size:16px;">camera</span> Capture
+        </button>
+        <button id="cam-redo"  class="btn-ghost flex-1"   style="padding:12px;display:none;" onclick="redoSelfie()">Retake</button>
+      </div>
+
+      <!-- C: Detected face previews -->
+      <div id="face-preview-row" style="display:none;">
+        <p style="font-size:11px;font-weight:700;letter-spacing:0.05em;color:var(--on-surface-muted);margin-bottom:8px;">
+          C — FACES DETECTED
+        </p>
+        <div class="face-crop-row">
+          <div class="face-crop-wrap">
+            <img id="crop-id"     class="face-crop" src="" alt="ID face"/>
+            <span class="face-crop-label">FROM ID</span>
+          </div>
+          <div class="vs-circle">VS</div>
+          <div class="face-crop-wrap">
+            <img id="crop-selfie" class="face-crop" src="" alt="Selfie face"/>
+            <span class="face-crop-label">YOUR SELFIE</span>
+          </div>
+        </div>
+        <p class="text-xs text-muted" style="text-align:center;margin-top:-4px;margin-bottom:12px;">
+          Check both images show a clear face — if not, try a better photo
+        </p>
+      </div>
+
+      <!-- Result card -->
+      <div class="result-card" id="result-card">
+        <p style="font-size:26px;margin-bottom:4px;" id="res-icon"></p>
+        <p style="font-size:15px;font-weight:700;" id="res-title"></p>
+        <p class="text-muted text-sm" style="margin-top:4px;" id="res-sub"></p>
+        <div style="margin-top:12px;">
+          <div style="display:flex;justify-content:space-between;margin-bottom:3px;">
+            <span class="text-xs text-muted">Match confidence</span>
+            <span class="text-xs" style="font-weight:700;" id="res-pct"></span>
+          </div>
+          <div class="conf-track"><div class="conf-fill" id="res-bar" style="width:0%;"></div></div>
+        </div>
+        <div id="res-tips" style="display:none;margin-top:12px;text-align:left;">
+          <p style="font-size:12px;font-weight:600;margin-bottom:6px;">💡 How to improve:</p>
+          <p class="text-xs text-muted">• Face the camera directly in the selfie</p>
+          <p class="text-xs text-muted">• Use good lighting — avoid shadows</p>
+          <p class="text-xs text-muted">• Upload a clearer scan of your ID card</p>
+          <p class="text-xs text-muted">• Remove glasses or hats</p>
+        </div>
+      </div>
+
+      <!-- Action buttons -->
+      <button id="compare-btn" class="btn-outline w-full"
+              style="margin-top:14px;padding:13px;display:none;" onclick="doCompare()">
+        <span class="material-symbols-outlined" style="font-size:16px;">face_unlock</span>
+        Compare Faces
+      </button>
+
+      <button id="create-btn" class="btn-primary w-full"
+              style="margin-top:10px;padding:15px;display:none;" onclick="createAccount()">
+        <span class="material-symbols-outlined" style="font-size:16px;">check_circle</span>
+        Create Account
+      </button>
+
+      <p class="text-xs text-muted" style="text-align:center;margin-top:12px;">
+        All face processing happens on your device — never uploaded.
+      </p>
+    </div>
+  </div>
+
+  <p class="text-muted text-xs" style="text-align:center;margin-top:20px;">
+    Already have an account?
+    <a href="login.html" style="color:var(--primary-light);font-weight:600;">Sign In</a>
+  </p>
+</main>
+
+<script>
+// ═══════════════════════════════════════════════════
+//  CONFIG
+// ═══════════════════════════════════════════════════
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
+const THRESHOLD = 0.58;
+
+let modelsReady    = false;
+let camStream      = null;
+let idDescriptor   = null;
+let idCropDataUrl  = null;
+let selfieDataUrl  = null;
+let selfieCropUrl  = null;
+let selfieDescriptor = null;   // ← stored for account creation
+
+// ═══════════════════════════════════════════════════
+//  STEP NAVIGATION
+// ═══════════════════════════════════════════════════
+window.goStep = function(n) {
+  [1,2].forEach(i => {
+    document.getElementById('step-'+i).style.display = (i===n) ? '' : 'none';
+    document.getElementById('dot-'+i).classList.toggle('active', i===n);
+    document.getElementById('dot-'+i).classList.toggle('done', i<n);
+  });
+  if (n===2 && !modelsReady) loadModels();
+};
+
+window.goStep2 = function() {
+  const email  = document.getElementById('su-email').value.trim().toLowerCase();
+  const name   = document.getElementById('su-name').value.trim();
+  if (!name)                     { showToast('Enter your name'); return; }
+  if (!email)                    { showToast('Enter your email'); return; }
+  if (!Auth.isValidEmail(email)) { showToast('Only @rsu.ac.th or @rsu.admin emails accepted'); return; }
+  goStep(2);
+};
+
+// ═══════════════════════════════════════════════════
+//  LOAD AI MODELS
+// ═══════════════════════════════════════════════════
+async function loadModels() {
+  const banner = document.getElementById('ai-banner');
+  const text   = document.getElementById('ai-text');
+  try {
+    text.textContent = 'Loading model 1/3 — face detector…';
+    await faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL);
+    text.textContent = 'Loading model 2/3 — landmarks…';
+    await faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL);
+    text.textContent = 'Loading model 3/3 — recognition…';
+    await faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL);
+    modelsReady = true;
+    banner.className = 'banner ready';
+    document.getElementById('ai-spin').style.display = 'none';
+    text.textContent = '✓ Face AI ready — runs on your device';
+    if (window._pendingIdUrl) {
+      processIDPhoto(window._pendingIdUrl);
+      window._pendingIdUrl = null;
+    }
+  } catch(e) {
+    banner.className = 'banner err';
+    document.getElementById('ai-spin').style.display = 'none';
+    text.textContent = '⚠️ Models failed to load — check internet connection';
+  }
+}
+
+// ═══════════════════════════════════════════════════
+//  FACE DESCRIPTOR EXTRACTION
+// ═══════════════════════════════════════════════════
+async function extractFaceDescriptor(dataUrl, label) {
+  const img = await loadImg(dataUrl);
+  for (const conf of [0.5, 0.3, 0.2, 0.1]) {
+    const det = await faceapi
+      .detectSingleFace(img, new faceapi.SsdMobilenetv1Options({ minConfidence: conf }))
+      .withFaceLandmarks()
+      .withFaceDescriptor();
+    if (!det) continue;
+
+    const box  = det.detection.box;
+    const pad  = 0.25;
+    const padW = box.width * pad;
+    const padH = box.height * pad;
+    const cx = Math.max(0, box.x - padW);
+    const cy = Math.max(0, box.y - padH);
+    const cw = Math.min(img.width - cx, box.width + padW*2);
+    const ch = Math.min(img.height - cy, box.height + padH*2);
+
+    const cc = document.createElement('canvas');
+    cc.width = cc.height = 200;
+    const ctx = cc.getContext('2d');
+    ctx.filter = 'brightness(1.1) contrast(1.05)';
+    ctx.drawImage(img, cx, cy, cw, ch, 0, 0, 200, 200);
+    ctx.filter = 'none';
+    const cropUrl = cc.toDataURL('image/jpeg', 0.9);
+
+    const cropImg = await loadImg(cropUrl);
+    const cropDet = await faceapi
+      .detectSingleFace(cropImg, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.1 }))
+      .withFaceLandmarks()
+      .withFaceDescriptor();
+
+    return {
+      descriptor: cropDet ? cropDet.descriptor : det.descriptor,
+      cropUrl
+    };
+  }
+  return { descriptor: null, cropUrl: null };
+}
+
+// ═══════════════════════════════════════════════════
+//  ID UPLOAD
+// ═══════════════════════════════════════════════════
+function onIDUpload(input) {
+  const file = input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    const dataUrl = e.target.result;
+    document.getElementById('id-placeholder').style.display = 'none';
+    document.getElementById('id-done').style.display        = 'block';
+    document.getElementById('id-full-thumb').src            = dataUrl;
+    document.getElementById('id-box').classList.add('loaded');
+    document.getElementById('id-status-text').textContent   = 'Scanning for face in ID…';
+    if (modelsReady) processIDPhoto(dataUrl);
+    else window._pendingIdUrl = dataUrl;
+  };
+  reader.readAsDataURL(file);
+}
+
+async function processIDPhoto(dataUrl) {
+  const statusEl = document.getElementById('id-status-text');
+  const titleEl  = document.getElementById('id-done-title');
+  statusEl.textContent = 'Detecting face…';
+  const result = await extractFaceDescriptor(dataUrl, 'ID');
+  if (!result.descriptor) {
+    titleEl.textContent  = '⚠️ No face found in ID';
+    titleEl.style.color  = '#f87171';
+    statusEl.textContent = 'Try a clearer / closer photo of your ID card';
+    idDescriptor = null; idCropDataUrl = null;
+    return;
+  }
+  idDescriptor  = result.descriptor;
+  idCropDataUrl = result.cropUrl;
+  titleEl.textContent  = '✓ Face detected in ID';
+  titleEl.style.color  = '#4ade80';
+  statusEl.textContent = 'Ready — now take your selfie below';
+  checkShowCompare();
+}
+
+// ═══════════════════════════════════════════════════
+//  CAMERA
+// ═══════════════════════════════════════════════════
+async function startCam() {
+  if (!idDescriptor) { showToast('Upload your student ID first'); return; }
+  const btn = document.getElementById('cam-start');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:16px;">hourglass_empty</span> Starting…';
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode:'user', width:640, height:480 } });
+    const vid = document.getElementById('face-video');
+    vid.srcObject = camStream;
+    vid.style.display = 'block';
+    document.getElementById('cam-ph').style.display     = 'none';
+    document.getElementById('cam-oval').style.display   = 'block';
+    document.getElementById('cam-status').style.display = 'block';
+    document.getElementById('cam-snap').style.display   = 'flex';
+    btn.style.display = 'none';
+    livenessLoop(vid);
+  } catch(e) {
+    showToast('Camera denied — please allow camera access');
+    btn.disabled = false;
+    btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:16px;">videocam</span> Start Camera';
+  }
+}
+
+function livenessLoop(vid) {
+  const status = document.getElementById('cam-status');
+  const c = document.createElement('canvas');
+  const x = c.getContext('2d');
+  function tick() {
+    if (!camStream || !camStream.active) return;
+    c.width = vid.videoWidth||160; c.height = vid.videoHeight||120;
+    x.drawImage(vid, 0, 0, c.width, c.height);
+    const d = x.getImageData(c.width*.25, c.height*.1, c.width*.5, c.height*.8);
+    let b = 0;
+    for(let i=0; i<d.data.length; i+=4) b += (d.data[i]+d.data[i+1]+d.data[i+2])/3;
+    b /= (d.data.length/4);
+    if(b>30 && b<230) { status.textContent='✓ Face in frame — tap Capture'; status.style.color='#4ade80'; }
+    else              { status.textContent='Center your face in the oval';   status.style.color='white'; }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+}
+
+function snapSelfie() {
+  const vid = document.getElementById('face-video');
+  const canvas = document.getElementById('face-canvas');
+  canvas.width  = vid.videoWidth  || 640;
+  canvas.height = vid.videoHeight || 480;
+  canvas.getContext('2d').drawImage(vid, 0, 0, canvas.width, canvas.height);
+  selfieDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+  // Stop camera
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  camStream = null;
+  vid.style.display = 'none';
+  document.getElementById('cam-oval').style.display   = 'none';
+  document.getElementById('cam-status').style.display = 'none';
+  document.getElementById('cam-snap').style.display   = 'none';
+  document.getElementById('cam-redo').style.display   = 'flex';
+  const done = document.getElementById('selfie-done');
+  document.getElementById('selfie-full-thumb').src = selfieDataUrl;
+  done.style.display = 'block';
+  checkShowCompare();
+}
+
+function redoSelfie() {
+  selfieDataUrl    = null;
+  selfieDescriptor = null;
+  document.getElementById('selfie-done').style.display   = 'none';
+  document.getElementById('cam-redo').style.display      = 'none';
+  document.getElementById('cam-start').style.display     = 'flex';
+  document.getElementById('cam-start').disabled          = false;
+  document.getElementById('cam-start').innerHTML =
+    '<span class="material-symbols-outlined" style="font-size:16px;">videocam</span> Start Camera';
+  document.getElementById('compare-btn').style.display = 'none';
+  document.getElementById('result-card').className     = 'result-card';
+  document.getElementById('create-btn').style.display  = 'none';
+}
+
+function checkShowCompare() {
+  if (idDescriptor && selfieDataUrl) {
+    document.getElementById('compare-btn').style.display = 'flex';
+  }
+}
+
+// ═══════════════════════════════════════════════════
+//  FACE COMPARISON
+// ═══════════════════════════════════════════════════
+async function doCompare() {
+  const btn = document.getElementById('compare-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:16px;">hourglass_empty</span> Analysing…';
+
+  try {
+    const selfieResult = await extractFaceDescriptor(selfieDataUrl, 'Selfie');
+    if (!selfieResult.descriptor) {
+      showToast('No face detected in selfie — face camera directly and retry');
+      btn.disabled = false;
+      btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:16px;">face_unlock</span> Try Again';
+      return;
+    }
+
+    selfieDescriptor = selfieResult.descriptor;   // ← save for account creation
+    selfieCropUrl    = selfieResult.cropUrl;
+
+    document.getElementById('face-preview-row').style.display = 'block';
+    document.getElementById('crop-id').src     = idCropDataUrl || '';
+    document.getElementById('crop-selfie').src = selfieCropUrl || '';
+    document.getElementById('crop-id').className     = 'face-crop ok';
+    document.getElementById('crop-selfie').className = 'face-crop ok';
+
+    const distance   = faceapi.euclideanDistance(idDescriptor, selfieDescriptor);
+    const confidence = Math.round(Math.max(0, Math.min(100, (1 - distance) * 100)));
+    const matched    = distance < THRESHOLD;
+
+    showResult(matched, confidence);
+
+  } catch(err) {
+    showToast('Error during comparison — please try again');
+    btn.disabled = false;
+    btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:16px;">face_unlock</span> Try Again';
+    console.error(err);
+  }
+}
+
+function showResult(matched, confidence) {
+  const card = document.getElementById('result-card');
+  card.className = 'result-card show ' + (matched ? 'matched' : 'failed');
+  document.getElementById('res-icon').textContent   = matched ? '✅' : '❌';
+  document.getElementById('res-title').textContent  = matched ? 'Face Verified!' : 'Face Does Not Match';
+  document.getElementById('res-title').style.color  = matched ? '#4ade80' : '#f87171';
+  document.getElementById('res-pct').textContent    = confidence + '%';
+  document.getElementById('res-tips').style.display = matched ? 'none' : 'block';
+  document.getElementById('res-sub').textContent    = matched
+    ? `Your selfie matches your student ID — ${confidence}% confidence`
+    : `${confidence}% — see tips below to improve`;
+
+  const bar = document.getElementById('res-bar');
+  bar.style.background = matched ? '#4ade80' : confidence > 40 ? '#fbbf24' : '#f87171';
+  bar.style.width = '0%';
+  requestAnimationFrame(() => { bar.style.width = confidence + '%'; });
+
+  document.getElementById('create-btn').style.display  = matched ? 'flex' : 'none';
+  document.getElementById('compare-btn').disabled      = false;
+  document.getElementById('compare-btn').style.display = matched ? 'none' : 'flex';
+  document.getElementById('compare-btn').innerHTML     =
+    '<span class="material-symbols-outlined" style="font-size:16px;">face_unlock</span> Try Again';
+
+  card.scrollIntoView({ behavior:'smooth', block:'nearest' });
+}
+
+// ═══════════════════════════════════════════════════
+//  CREATE ACCOUNT  — calls local SQLite backend
+// ═══════════════════════════════════════════════════
+async function createAccount() {
+  const btn = document.getElementById('create-btn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:16px;">hourglass_empty</span> Creating…';
+
+  const email   = document.getElementById('su-email').value.trim().toLowerCase();
+  const name    = document.getElementById('su-name').value.trim();
+  const faculty = document.getElementById('su-faculty').value.trim() || 'Rangsit University';
+  const year    = parseInt(document.getElementById('su-year').value) || 1;
+
+  if (!selfieDescriptor) {
+    showToast('Face comparison required before creating account', 'error');
+    btn.disabled = false;
+    btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:16px;">check_circle</span> Create Account';
+    return;
+  }
+
+  try {
+    // POST to local backend — stores selfie descriptor for future face-logins
+    const result = await window.RSUAuth.signupWithFace(
+      name, email, faculty, year, selfieDescriptor
+    );
+
+    // Save session
+    const user = { ...result.user, verified: true };
+    Auth.save(user, result.token);
+
+    showToast('✅ Account created! Welcome to RSU Link.', 'success');
+    setTimeout(() => {
+      window.location.href = user.role === 'admin'
+        ? 'pages/admin-dashboard.html'
+        : 'home.html';
+    }, 1500);
+
+  } catch (error) {
+    btn.disabled = false;
+    btn.innerHTML = '<span class="material-symbols-outlined" style="font-size:16px;">check_circle</span> Create Account';
+    if (error.code === 409) {
+      showToast('This email is already registered. Try logging in.', 'error');
+    } else {
+      showToast(error.message || 'Account creation failed — is the backend running?', 'error');
+    }
+    console.error('Signup error:', error);
+  }
+}
+
+// ═══════════════════════════════════════════════════
+//  HELPERS
+// ═══════════════════════════════════════════════════
+function loadImg(url) {
+  return new Promise((res, rej) => {
+    const i = new Image();
+    i.crossOrigin = 'anonymous';
+    i.onload  = () => res(i);
+    i.onerror = rej;
+    i.src = url;
+  });
+}
+
+// Expose onclick handlers
+window.onIDUpload     = onIDUpload;
+window.startCam       = startCam;
+window.snapSelfie     = snapSelfie;
+window.redoSelfie     = redoSelfie;
+window.doCompare      = doCompare;
+window.createAccount  = createAccount;
+</script>
+</body>
+</html>
